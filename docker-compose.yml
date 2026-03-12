@@ -1,0 +1,181 @@
+version: "3.8"
+
+services:
+
+  # ==============================
+  # Weaviate Vector Database
+  # ==============================
+  weaviate:
+    image: cr.weaviate.io/semitechnologies/weaviate:latest
+    container_name: smart_doc_weaviate
+    ports:
+      - "8080:8080"
+      - "50051:50051"
+    environment:
+      QUERY_DEFAULTS_LIMIT: 25
+      AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED: "true"
+      PERSISTENCE_DATA_PATH: "/var/lib/weaviate"
+      DEFAULT_VECTORIZER_MODULE: "none"
+      CLUSTER_HOSTNAME: "node1"
+    volumes:
+      - weaviate_data:/var/lib/weaviate
+    networks:
+      - nebula-net
+    restart: unless-stopped
+
+
+  # ==============================
+  # Nebula MetaD (Lite)
+  # ==============================
+  metad0:
+    image: docker.io/vesoft/nebula-metad:nightly
+    container_name: nebula_metad0
+    environment:
+      USER: root
+      TZ:   "${TZ}"
+    command:
+      - --meta_server_addrs=metad0:9559
+      - --local_ip=metad0
+      - --ws_ip=metad0
+      - --port=9559
+      - --ws_http_port=19559
+      - --data_path=/data/meta
+      - --logtostderr=true
+      - --redirect_stdout=false
+      - --v=0
+      - --minloglevel=0
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://metad0:19559/status"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    ports:
+      - "9559:9559"
+      - "19559:19559"
+    volumes:
+      - ./nebula-docker-compose/data/meta0:/data/meta
+    networks:
+      - nebula-net
+    restart: on-failure
+    cap_add:
+      - SYS_PTRACE
+
+
+  # ==============================
+  # Nebula StorageD (Lite)
+  # ==============================
+  storaged0:
+    image: docker.io/vesoft/nebula-storaged:nightly
+    container_name: nebula_storaged0
+    environment:
+      USER: root
+      TZ:   "${TZ}"
+    command:
+      - --meta_server_addrs=metad0:9559
+      - --local_ip=storaged0
+      - --ws_ip=storaged0
+      - --port=9779
+      - --ws_http_port=19779
+      - --data_path=/data/storage
+      - --logtostderr=true
+      - --redirect_stdout=false
+      - --v=0
+      - --minloglevel=0
+    depends_on:
+      - metad0
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://storaged0:19779/status"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    ports:
+      - "9779:9779"
+      - "19779:19779"
+    volumes:
+      - ./nebula-docker-compose/data/storage0:/data/storage
+    networks:
+      - nebula-net
+    restart: on-failure
+    cap_add:
+      - SYS_PTRACE
+
+
+  # ==============================
+  # Nebula GraphD
+  # ==============================
+  graphd:
+    image: docker.io/vesoft/nebula-graphd:nightly
+    container_name: nebula_graphd
+    environment:
+      USER: root
+      TZ:   "${TZ}"
+    command:
+      - --meta_server_addrs=metad0:9559
+      - --port=9669
+      - --local_ip=graphd
+      - --ws_ip=graphd
+      - --ws_http_port=19669
+      - --logtostderr=true
+      - --redirect_stdout=false
+      - --v=0
+      - --minloglevel=0
+    depends_on:
+      - storaged0
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://graphd:19669/status"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    ports:
+      - "9669:9669"
+      - "19669:19669"
+    networks:
+      - nebula-net
+    restart: on-failure
+    cap_add:
+      - SYS_PTRACE
+
+
+  # ==============================
+  # Storage Activator
+  # ==============================
+  storage-activator:
+    image: docker.io/vesoft/nebula-console:nightly
+    container_name: nebula_storage_activator
+    entrypoint: ""
+    environment:
+      ACTIVATOR_RETRY: 30
+    command:
+      - sh
+      - -c
+      - |
+        for i in `seq 1 $$ACTIVATOR_RETRY`; do
+          nebula-console -addr graphd -port 9669 -u root -p nebula -e 'ADD HOSTS "storaged0":9779' 1>/dev/null 2>/dev/null;
+          if [[ $$? == 0 ]]; then
+            echo "Storage activated successfully.";
+            break;
+          fi;
+          sleep 5;
+        done && tail -f /dev/null;
+    depends_on:
+      - graphd
+    networks:
+      - nebula-net
+
+
+# ==============================
+# Volumes
+# ==============================
+volumes:
+  weaviate_data:
+
+
+# ==============================
+# Networks
+# ==============================
+networks:
+  nebula-net:
+    driver: bridge

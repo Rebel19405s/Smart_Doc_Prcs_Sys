@@ -1,0 +1,40 @@
+Case A — App runs in Docker (your compose has app: service)
+
+Use:
+
+WEAVIATE_URL=http://weaviate:8080
+
+
+✔ current setup already does this
+
+Case B — App runs locally via streamlit run app.py
+
+Use:
+
+WEAVIATE_URL=http://localhost:8080
+
+🚨 Your current error (connection refused)
+
+If you are still getting:
+
+No connection could be made because the target machine actively refused it
+
+then it is not a URL issue anymore, it is one of these:
+
+1️⃣ Weaviate not ready yet
+
+Fix → add retry + client.is_ready() (very important)
+
+2️⃣ You are running Streamlit locally while WEAVIATE_URL is set to weaviate
+
+Then it will fail because weaviate hostname only exists inside Docker network.
+
+app:
+    build: .
+    container_name: smart_doc_app
+    depends_on:
+      - weaviate
+    environment:
+      NEBULA_HOST: host.docker.internal
+      NEBULA_PORT: 9669
+      WEAVIATE_URL: http://weaviate:8080
